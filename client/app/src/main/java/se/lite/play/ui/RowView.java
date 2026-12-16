@@ -44,6 +44,9 @@ public class RowView extends View {
     public static final int TRAIL_CHEVRON = 2;
     private static final int NOTE_LINES = 3;
 
+    private final Surface surf = new Surface();
+    private final Path thumbClip = new Path();
+    private final Paint thumbBorder = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint titleP = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint subP = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint metaP = new TextPaint(Paint.ANTI_ALIAS_FLAG);
@@ -141,6 +144,8 @@ public class RowView extends View {
         stroke.setStrokeWidth(Theme.dp(c, 2));
         stroke.setStrokeCap(Paint.Cap.ROUND);
         stroke.setStrokeJoin(Paint.Join.ROUND);
+        thumbBorder.setStyle(Paint.Style.STROKE);
+        thumbBorder.setStrokeWidth(Math.max(1f, Theme.dp(c, 1)));
     }
 
     // ---- Binding -----------------------------------------------------------------------
@@ -563,19 +568,27 @@ public class RowView extends View {
         record("info", rect);
     }
 
-    /** The thumbnail slot: placeholder plate, then the image (sized exactly for the slot), dim when not playable. */
+    /** The thumbnail slot: placeholder plate, then the image clipped to smooth rounded corners, dim when not playable. */
     private void drawThumb(Canvas c, int h, boolean f) {
         float tw = bigThumb ? thumbW : resultW, th = bigThumb ? thumbH : resultH;
         float l = logoLeft(), top = (h - th) / 2f;
+        float tr = Theme.dp(getContext(), Theme.R_M - 2);
         rect.set(l, top, l + tw, top + th);
         record("thumb", rect);
         fill.setColor(f ? Theme.FOCUS_PLATE : Theme.SURFACE);
-        c.drawRoundRect(rect, plateR, plateR, fill);
+        c.drawRoundRect(rect, tr, tr, fill);
         if (thumb != null && thumb.getWidth() > 0) {
+            c.save();
+            thumbClip.reset();
+            thumbClip.addRoundRect(rect, tr, tr, Path.Direction.CW);
+            c.clipPath(thumbClip);
             thumbDst.set(rect);
             thumbP.setAlpha(dim && !f ? 102 : 255);
             c.drawBitmap(thumb, null, thumbDst, thumbP);
+            c.restore();
         }
+        thumbBorder.setColor(f ? 0x1F14121A : 0x22FFFFFF);
+        c.drawRoundRect(rect, tr, tr, thumbBorder);
     }
 
     private void record(String name, RectF r) {
@@ -610,9 +623,8 @@ public class RowView extends View {
         boolean f = focusedLook();
 
         if (f) {
-            fill.setColor(Theme.FOCUS);
             rect.set(0, inset, w, h - inset);
-            c.drawRoundRect(rect, radius, radius, fill);
+            surf.drawFocus(c, rect, radius, Math.max(1f, Theme.dp(getContext(), 1)));
             record("focus", rect);
         }
         if (live || marker) {
@@ -678,17 +690,14 @@ public class RowView extends View {
         }
 
         if (progress >= 0 && hasThumb && drawn.get("thumb") != null) {
-            // A row with a thumbnail has no spare line for a lane under its text (it would run through the
-            // secondary line): the lane lies along the thumbnail's bottom edge, as on a catalogue card.
             RectF t = drawn.get("thumb");
-            float lx0 = t.left + plateR, lx1 = t.right - plateR, ly = t.bottom - progH;
+            float lx0 = t.left + plateR, lx1 = t.right - plateR, ly = t.bottom - progH - Theme.dp(getContext(), 3);
             rect.set(lx0, ly, lx1, ly + progH);
             fill.setColor(Theme.TRACK);
-            c.drawRect(rect, fill);
+            c.drawRoundRect(rect, progH / 2f, progH / 2f, fill);
             record("track", rect);
             rect.right = lx0 + (lx1 - lx0) * progress;
-            fill.setColor(Theme.ACCENT);
-            c.drawRect(rect, fill);
+            surf.drawProgress(c, rect, progH / 2f, false);
         } else if (progress >= 0) {
             float py = h - inset - laneGap - progH;
             float x1 = w - padH;
@@ -697,8 +706,7 @@ public class RowView extends View {
             c.drawRoundRect(rect, progH / 2f, progH / 2f, fill);
             record("track", rect);
             rect.right = x + (x1 - x) * progress;
-            fill.setColor(f ? Theme.ACCENT : Theme.ACCENT_ON_DARK);
-            c.drawRoundRect(rect, progH / 2f, progH / 2f, fill);
+            surf.drawProgress(c, rect, progH / 2f, f);
         }
     }
 

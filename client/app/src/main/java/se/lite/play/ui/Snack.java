@@ -20,8 +20,10 @@ public class Snack extends TextView {
     public Snack(Context c) {
         super(c);
         int r = Theme.dp(c, Theme.R_L);
-        GradientDrawable bg = Ui.rounded(Theme.SURFACE_RAISED, r);
-        bg.setStroke(Theme.dp(c, 1), Theme.HAIRLINE);
+        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[] {0xFF2D2D3A, 0xFF1F1F29});
+        bg.setCornerRadius(r);
+        bg.setStroke(Theme.dp(c, 1), 0x33FFFFFF);
         setBackground(bg);
         int ph = Theme.dp(c, Theme.SP_L), pv = Theme.dp(c, Theme.SP_M);
         setPadding(ph, pv, Theme.dp(c, Theme.SP_XL), pv);

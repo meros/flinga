@@ -58,6 +58,11 @@ final class GuideGridView extends View {
         default boolean failed(int row) {
             return false;
         }
+
+        /** The row of the channel currently playing, or -1 (marked with an accent bar beside its logo). */
+        default int playingRow() {
+            return -1;
+        }
     }
 
     /** The text of a row without programmes (UX.md 6): waiting, failed (OK retries), or the channel has none. */
@@ -75,6 +80,8 @@ final class GuideGridView extends View {
         /** ← at the first column: the grid hands over to the video or the rail (U10). */
         void onLeftEdge();
 
+        /** Focused row or programme changed (updates the browser's header readout). */
+        default void onFocusChanged(int row, Api.Program p) {}
     }
 
     static final long WINDOW_MS = 3 * 3600_000L;
@@ -85,6 +92,7 @@ final class GuideGridView extends View {
      */
     static final long BACK_MS = 24 * 3600_000L, AHEAD_MS = 6 * 3600_000L;
 
+    private final se.lite.play.ui.Surface surf = new se.lite.play.ui.Surface();
     private final TextPaint titleP = paint(Theme.TEXT_LABEL, Theme.MEDIUM);
     private final TextPaint tickP = paint(Theme.TEXT_CAPTION, Theme.REGULAR);
     private final TextPaint dayP = paint(Theme.TEXT_CAPTION, Theme.BOLD);
@@ -131,8 +139,8 @@ final class GuideGridView extends View {
         gap = Theme.dp(c, 4);
         rulerH = Theme.dp(c, 32);
         footerH = Theme.dp(c, 44);
-        pad = Theme.dp(c, 10);
-        radius = Theme.dp(c, Theme.R_S);
+        pad = Theme.dp(c, 12);
+        radius = Theme.dp(c, Theme.R_M);
         laneH = Theme.dp(c, Theme.PROGRESS_ROW);
         cueW = Theme.dp(c, 14);
         logoSizes = new float[] {Theme.sp(c, Theme.TEXT_LABEL), Theme.sp(c, Theme.TEXT_CAPTION)};
@@ -168,12 +176,14 @@ final class GuideGridView extends View {
         pickFocus(now);
         centreRow = true;
         notifyPending = true;
+        if (listener != null) listener.onFocusChanged(row, focus);
         invalidate();
     }
 
     /** A guide arrived or failed: a row waiting for its data gets its focus now, at the time the cursor stands on. */
     void dataChanged() {
         if (focus == null) pickFocus(cursor);
+        if (listener != null) listener.onFocusChanged(row, focus);
         invalidate();
     }
 
@@ -321,6 +331,7 @@ final class GuideGridView extends View {
     }
 
     private void changed() {
+        if (listener != null) listener.onFocusChanged(row, focus);
         invalidate();
         notifyRows();
     }
@@ -369,7 +380,7 @@ final class GuideGridView extends View {
         float rulerTop = safeY, rowsTop = safeY + rulerH, rowsBottom = h - safeB - footerH;
         record("grid", gridL, rowsTop, gridR, rowsBottom);
 
-        drawRuler(c, gridL, gridR, rulerTop, rowsTop, rowsBottom);
+        drawRuler(c, gridL, gridR, rulerTop, rowsTop, rowsBottom, now);
 
         drawNow(c, now, gridL, gridR, rulerTop, rowsBottom); // under the blocks: it shows in the gaps and never crosses a title
         int vis = visibleRows();
@@ -421,22 +432,34 @@ final class GuideGridView extends View {
     private void drawNow(Canvas c, long now, float gridL, float gridR, float rulerTop, float rowsBottom) {
         float nx = x(now, gridL, gridR);
         if (nx < gridL || nx > gridR) return;
+        float dotY = rulerTop + rulerH * 0.55f;
         line.setColor(Theme.ACCENT_ON_DARK);
         line.setStrokeWidth(Theme.dp(getContext(), 2));
-        c.drawLine(nx, rulerTop + rulerH * 0.55f, nx, rowsBottom, line);
+        c.drawLine(nx, dotY, nx, rowsBottom, line);
+        fill.setColor(0x3DC27CF5);
+        c.drawCircle(nx, dotY, Theme.dp(getContext(), 7), fill);
         fill.setColor(Theme.ACCENT_ON_DARK);
-        c.drawCircle(nx, rulerTop + rulerH * 0.55f, Theme.dp(getContext(), 4), fill);
+        c.drawCircle(nx, dotY, Theme.dp(getContext(), 4), fill);
         record("nowLine", nx - 2, rulerTop, nx + 2, rowsBottom);
     }
 
-    private void drawRuler(Canvas c, float gridL, float gridR, float top, float rowsTop, float rowsBottom) {
+    private void drawRuler(Canvas c, float gridL, float gridR, float top, float rowsTop, float rowsBottom, long now) {
         Paint.FontMetrics tm = tickP.getFontMetrics();
         float base = top + rulerH * 0.55f - (tm.ascent + tm.descent) / 2f - Theme.dp(getContext(), 1);
         String day = dayFmt.format(new Date(viewStart + WINDOW_MS / 2)).replace(".", "").toUpperCase(Locale.forLanguageTag("sv-SE"));
         dayP.setColor(Theme.TEXT_2);
         float dayL = safeX, dayR = safeX + logoW + gap * 2;
-        CharSequence d = Ui.ellipsize(day, dayP, dayR - dayL);
-        c.drawText(d, 0, d.length(), dayL, base, dayP);
+        if (now < viewStart || now >= viewStart + WINDOW_MS) { // directional cue when scrolled away from now
+            String cue = now >= viewStart + WINDOW_MS ? "NU ›" : "‹ NU";
+            float cw = dayP.measureText(cue);
+            CharSequence d = Ui.ellipsize(day, dayP, Math.max(0, dayR - dayL - cw - gap * 2));
+            c.drawText(d, 0, d.length(), dayL, base, dayP);
+            dayP.setColor(Theme.ACCENT_ON_DARK);
+            c.drawText(cue, dayR - gap * 2 - cw, base, dayP);
+        } else {
+            CharSequence d = Ui.ellipsize(day, dayP, dayR - dayL);
+            c.drawText(d, 0, d.length(), dayL, base, dayP);
+        }
         record("day", dayL, top, dayR, top + rulerH);
         line.setColor(Theme.HAIRLINE);
         line.setStrokeWidth(Theme.dp(getContext(), 1));
@@ -456,12 +479,19 @@ final class GuideGridView extends View {
         float slotL = safeX, slotR = safeX + logoW;
         rect.set(slotL, top + gap, slotR, top + rowH - gap);
         record("logo" + r, rect.left, rect.top, rect.right, rect.bottom);
+        if (r == source.playingRow()) { // purple marks state: the currently playing channel row
+            float bw = Theme.dp(getContext(), 3.5f);
+            float insetY = Theme.dp(getContext(), 12);
+            fill.setColor(Theme.ACCENT);
+            c.drawRoundRect(slotL - Theme.dp(getContext(), 10), top + insetY, slotL - Theme.dp(getContext(), 10) + bw,
+                    top + rowH - insetY, bw / 2f, bw / 2f, fill);
+        }
         Bitmap b = source.logo(r);
         if (b != null && b.getWidth() > 0 && b.getHeight() > 0) {
             LogoFit.fit(b, rect, LogoFit.LEFT, dst);
             c.drawBitmap(b, null, dst, source.logoIsLight(r) ? tintP : bmpP);
         } else { // the number and name in the same slot, never cut (F13)
-            logoName.setColor(Theme.TEXT_2);
+            logoName.setColor(r == row && active ? Theme.TEXT : Theme.TEXT_2);
             LogoText.fit(logoName, source.rowLabel(r), rect.width(), rect.height(), logoSizes)
                     .draw(c, logoName, rect.left, rect.centerY(), Paint.Align.LEFT);
         }
@@ -490,11 +520,19 @@ final class GuideGridView extends View {
             if (rr - l < Theme.dp(getContext(), 3)) continue;
             boolean f = focusRow && p == focus;
             boolean past = p.endMs <= now, air = p.startMs <= now && now < p.endMs;
+            boolean unplayablePast = past && p.catchup == null;
             rect.set(l, bt, rr, bb);
-            fill.setColor(f ? Theme.FOCUS : Theme.SURFACE);
-            c.drawRoundRect(rect, radius, radius, fill);
+            float st1 = Math.max(1f, Theme.dp(getContext(), 1));
+            if (f) {
+                surf.drawFocus(c, rect, radius, st1);
+            } else if (unplayablePast) {
+                fill.setColor(0xFF13131A);
+                c.drawRoundRect(rect, radius, radius, fill);
+            } else {
+                surf.drawCard(c, rect, radius, air, st1);
+            }
             record("block" + r + ":" + k, rect.left, rect.top, rect.right, rect.bottom);
-            titleP.setColor(f ? Theme.ON_FOCUS : past && p.catchup == null ? Theme.TEXT_3 : air || past ? Theme.TEXT : Theme.TEXT_2);
+            titleP.setColor(f ? Theme.ON_FOCUS : unplayablePast ? Theme.TEXT_3 : air || past ? Theme.TEXT : Theme.TEXT_2);
             boolean cutL = f && p.startMs < viewStart, cutR = f && p.endMs > viewStart + WINDOW_MS;
             drawTitle(c, p.title, l + (cutL ? cueW : 0), rr - (cutR ? cueW : 0), bt, bb); // the title stays on the visible part
             if (cutL || cutR) { // the block goes on beyond the window: a cue at that edge
@@ -505,16 +543,16 @@ final class GuideGridView extends View {
                 if (cutR) c.drawText("›", rr - pad / 2f - titleP.measureText("›"), cy, titleP);
             }
             if (air && p.endMs > p.startMs) { // the lane marks how far the programme has come
-                float pw = (rr - l) * Math.max(0f, se.lite.play.ui.Progress.fraction(p.startMs, p.endMs, now));
+                float pw = (rr - l - 2 * pad) * Math.max(0f, se.lite.play.ui.Progress.fraction(p.startMs, p.endMs, now));
                 // Redrawn when the lane moves a pixel, and at the programme's end: the handover is on time (U16).
                 redrawIn = Math.min(redrawIn, se.lite.play.ui.Progress.redrawDelay(p.startMs, p.endMs, Math.max(1f, rr - l - 2 * pad), now));
-                float ly = bb - laneH - gap;
+                float ly = bb - laneH - Theme.dp(getContext(), 8);
+                float lr = laneH / 2f;
                 rect.set(l + pad, ly, rr - pad, ly + laneH);
                 fill.setColor(f ? Theme.TRACK_ON_FOCUS : Theme.TRACK);
-                if (rect.width() > 0) c.drawRect(rect, fill);
-                rect.set(l + pad, ly, Math.max(l + pad, Math.min(rr - pad, l + pw)), ly + laneH);
-                fill.setColor(f ? Theme.ACCENT : Theme.ACCENT_ON_DARK);
-                if (rect.width() > 0) c.drawRect(rect, fill);
+                if (rect.width() > 0) c.drawRoundRect(rect, lr, lr, fill);
+                rect.set(l + pad, ly, Math.max(l + pad, Math.min(rr - pad, l + pad + pw)), ly + laneH);
+                if (rect.width() > 0) surf.drawProgress(c, rect, lr, f);
             }
         }
     }

@@ -28,6 +28,10 @@ final class TrackPrefs {
         p.edit().putInt("subMode", (subtitleMode() + 1) % SUB_LABELS.length).apply();
     }
 
+    void prevSubtitleMode() {
+        p.edit().putInt("subMode", (subtitleMode() + SUB_LABELS.length - 1) % SUB_LABELS.length).apply();
+    }
+
     String subtitleLabel() {
         return SUB_LABELS[subtitleMode()];
     }
@@ -44,6 +48,17 @@ final class TrackPrefs {
             case AUTO: n = "sv"; break;
             case "sv": n = "en"; break;
             case "en": n = ORIGINAL; break;
+            default: n = AUTO; break;
+        }
+        p.edit().putString("audioLang", n).apply();
+    }
+
+    void prevAudio() {
+        String a = audio(), n;
+        switch (a) {
+            case AUTO: n = ORIGINAL; break;
+            case ORIGINAL: n = "en"; break;
+            case "en": n = "sv"; break;
             default: n = AUTO; break;
         }
         p.edit().putString("audioLang", n).apply();

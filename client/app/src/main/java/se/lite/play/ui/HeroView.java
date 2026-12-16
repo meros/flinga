@@ -27,6 +27,7 @@ import java.util.Map;
 public final class HeroView extends View {
     private final Paint bmpP = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Paint scrimP = new Paint();
+    private final Paint bottomVignette = new Paint();
     private final Paint fill = new Paint();
     private final Rect src = new Rect();
     private final RectF dst = new RectF();
@@ -117,6 +118,7 @@ public final class HeroView extends View {
     @Override
     protected void onSizeChanged(int w, int h, int ow, int oh) {
         scrimP.setShader(null);
+        bottomVignette.setShader(null);
     }
 
     @Override
@@ -147,6 +149,12 @@ public final class HeroView extends View {
                     new float[] {0f, edge * 0.85f, edge, Math.min(1f, edge + 0.22f)}, Shader.TileMode.CLAMP));
         }
         c.drawRect(0, 0, w, h, scrimP);
+        // Subtle bottom vignette so the Serie footer always reads cleanly over bright artwork
+        if (bottomVignette.getShader() == null && h > 0) {
+            bottomVignette.setShader(new LinearGradient(0, h * 0.78f, 0, h,
+                    new int[] {0x000B0B10, 0x8C0B0B10}, null, Shader.TileMode.CLAMP));
+        }
+        c.drawRect(0, h * 0.78f, w, h, bottomVignette);
     }
 
     private Bitmap measured;

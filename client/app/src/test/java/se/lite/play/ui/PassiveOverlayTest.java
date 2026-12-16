@@ -112,8 +112,8 @@ public class PassiveOverlayTest {
             Map<String, RectF> r = render(v);
             for (Map.Entry<String, RectF> e : r.entrySet()) {
                 if (e.getKey().equals("view") || e.getValue().width() <= 0) continue;
-                // the first pill's plate reaches its own padding into the margin: its text lines up with the title above
-                float min = e.getKey().startsWith("action") ? gap - Theme.dp(c, 16) : gap;
+                // every element including the first pill aligns cleanly inside the safe margin
+                float min = gap;
                 assertTrue("state " + st + ": " + e.getKey() + " is " + e.getValue().left + " px from the left edge, wanted " + min,
                         e.getValue().left >= min);
                 assertTrue("state " + st + ": " + e.getKey() + " keeps the same margin at the right",
