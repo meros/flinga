@@ -1411,6 +1411,10 @@ public final class MainActivity extends Activity {
             String id = channels.get(row).id;
             return cachedGuide(id) == null && failedGuide(id);
         }
+
+        @Override public int playingRow() {
+            return playingChannel();
+        }
     };
 
     /** The channel's last guide fetch failed (see {@link #gridFailed}). */
@@ -1449,7 +1453,27 @@ public final class MainActivity extends Activity {
                 tabs.requestFocus();
             }
         }
+
+        @Override public void onFocusChanged(int row, Api.Program p) {
+            updateGridHeader(row, p);
+        }
     };
+
+    /** Updates the browser tab bar's context readout with the focused Tablå programme's full title and time range. */
+    private void updateGridHeader(int row, Api.Program p) {
+        if (tabs == null) return;
+        if (p == null || row < 0 || row >= channels.size()) {
+            tabs.setContextInfo("", "", "", false);
+            return;
+        }
+        Api.Channel ch = channels.get(row);
+        long now = Clock.now();
+        String timeRange = hhmm.format(new Date(p.startMs)) + "–" + hhmm.format(new Date(p.endMs));
+        String meta = ch.name + " · " + timeRange;
+        boolean air = p.startMs <= now && now < p.endMs;
+        String badge = air ? "NU" : (p.endMs <= now && p.catchup != null ? "SE I EFTERHAND" : "");
+        tabs.setContextInfo(p.title, meta, badge, air);
+    }
 
     /** Opens the grid on the playing channel's programme on air, that row centred. */
     void openGrid() {
@@ -1502,16 +1526,16 @@ public final class MainActivity extends Activity {
         boolean off = grid.windowOffNow();
         if (!air && !past && !off) return;
         Api.Channel ch = channels.get(row);
-        grid.setAlpha(0.3f); // the sheet is the question: the grid stands back behind it
+        grid.setActive(false); // let the picker's backdrop scrim dim the grid cleanly without alpha-bleeding video through it
         List<PickerView.Row> rows = new ArrayList<>();
         Runnable back = () -> {
-            grid.setAlpha(1f);
+            grid.setActive(true);
             grid.requestFocus();
         };
         if (off) { // the window is away from now: the way back is the picker's first row (and the Nu chip)
             rows.add(PickerView.Row.action("Gå till nu", (Runnable) () -> {
                 closePicker();
-                grid.setAlpha(1f);
+                grid.setActive(true);
                 grid.goNow(playingChannel(), Clock.now());
                 grid.requestFocus();
             }));
@@ -1986,6 +2010,7 @@ public final class MainActivity extends Activity {
     private void onLogo() {
         adapter.notifyDataSetChanged();
         if (gridOpen) grid.invalidate();
+        if (catalogueOpen) catalogue.invalidate();
         if (osdChannel != null && osd.isFrame() && ("channel".equals(osd.modeName()) || "timeline".equals(osd.modeName()))) {
             setOsdLogo(osdChannel);
         }
@@ -2006,6 +2031,7 @@ public final class MainActivity extends Activity {
             if (v instanceof RowView) ((RowView) v).thumbArrived(url, bmp);
         }
         hero.arrived(url, bmp);
+        if (catalogueOpen) catalogue.invalidate();
     }
 
     /** The panel closed: every decoded image goes (rows, hero, cache); disk copies stay. */
@@ -2065,6 +2091,9 @@ public final class MainActivity extends Activity {
         delayedChannel = live ? null : p.channel;
         delayedProgramme = live ? null : p.programme;
         upcoming = null;
+        upcomingFetchedAtMs = 0;
+        upcomingRetried = false;
+        pendingUpcoming = null;
         continuing = false;
         if (playingStartOver && current >= 0) { // started from the guide: find its programme for the bar
             Api.Program a = onAirNow(channels.get(current));
@@ -2215,6 +2244,7 @@ public final class MainActivity extends Activity {
     /** Closes the browser (Back), to the video. */
     private void closeBrowser() {
         closeGrid();
+        ui.removeCallbacks(catalogueHold);
         if (browserOpen) searchLeftAt = Clock.now(); // the query is kept 10 min after Sök is left
         browserOpen = false;
         updatePip();
@@ -2280,6 +2310,7 @@ public final class MainActivity extends Activity {
     /** Opens the picker with its rows; Back closes it and returns the focus to what is under it. */
     void openPicker(String eyebrow, String title, List<PickerView.Row> rows, int focus) {
         pickerOpen = true;
+        if (catalogueOpen) catalogue.setActive(false);
         picker.setContent(eyebrow, title, rows, focus);
         picker.setVisibility(View.VISIBLE);
         picker.setFocus(focus);
@@ -2288,6 +2319,7 @@ public final class MainActivity extends Activity {
     private void closePicker() {
         if (!pickerOpen) return;
         pickerOpen = false;
+        if (catalogueOpen) catalogue.setActive(true);
         picker.setVisibility(View.GONE);
         Runnable r = picker.onClose();
         picker.setOnClose(null);
@@ -2332,14 +2364,16 @@ public final class MainActivity extends Activity {
         }
         final String subValue = text;
         rows.add(new PickerView.Row("Undertext", subValue, PickerView.Row.VALUE, (java.util.function.IntConsumer) d -> {
-            trackPrefs.nextSubtitleMode();
+            if (d < 0) trackPrefs.prevSubtitleMode();
+            else trackPrefs.nextSubtitleMode();
             textPick = null;
             applyTrackParameters();
             selectTracks();
             picker.setContent("Alternativ", playingTitle, optionsRows(), picker.focus());
         }, false));
         rows.add(new PickerView.Row("Ljudspråk", trackPrefs.audioLabel(sv), PickerView.Row.VALUE, (java.util.function.IntConsumer) d -> {
-            trackPrefs.nextAudio();
+            if (d < 0) trackPrefs.prevAudio();
+            else trackPrefs.nextAudio();
             audioPick = null;
             applyTrackParameters();
             selectTracks();
@@ -2536,6 +2570,10 @@ public final class MainActivity extends Activity {
             if (!recents.isEmpty()) shelves.add(new CatalogueView.Shelf("Senaste sökningar", recents));
         } else if (q.length() >= 2) {
             addResultShelves(shelves, q);
+        } else {
+            List<CatalogueView.Card> hint = new ArrayList<>();
+            hint.add(new CatalogueView.Card("short", "Skriv minst två bokstäver", "Fortsätt skriva för att söka", null, -1f));
+            shelves.add(new CatalogueView.Shelf("Sökning", hint));
         }
         if (shelves.isEmpty() && !q.isEmpty() && !searching) {
             List<CatalogueView.Card> none = new ArrayList<>();
@@ -2623,6 +2661,10 @@ public final class MainActivity extends Activity {
         }
         if (card.key.startsWith("sug:")) {
             runSuggestion(card.title);
+            return;
+        }
+        if (card.key.equals("error")) {
+            runSearch(query);
             return;
         }
         if (card.key.startsWith("r:")) {
@@ -4353,17 +4395,156 @@ public final class MainActivity extends Activity {
             } else if (searchFieldFocus) {
                 pairs = new String[] {"OK", "Skriv", "↓", "Katalog", Theme.BACK, "Flikar"};
             } else if (catalogue.focusedCard() != null) {
-                pairs = catalogue.searchLayout()
-                        ? new String[] {"OK", "Spela", "←", "Tangentbord", Theme.BACK, "Dölj tangentbord"}
-                        : new String[] {"OK", "Spela", "↑", "Sök", Theme.BACK, "Flikar"};
+                CatalogueView.Card fc = catalogue.focusedCard();
+                String okLbl = cardOkLabel(fc);
+                boolean hold = cardHasSheet(fc);
+                List<String> ps = new ArrayList<>();
+                if (okLbl != null) {
+                    ps.add("OK");
+                    ps.add(okLbl);
+                }
+                if (hold) {
+                    ps.add("Håll OK");
+                    ps.add("Mer");
+                }
+                if (catalogue.searchLayout()) {
+                    ps.add("←");
+                    ps.add("Tangentbord");
+                    ps.add(Theme.BACK);
+                    ps.add("Dölj tangentbord");
+                } else {
+                    ps.add("↑");
+                    ps.add("Sök");
+                    ps.add(Theme.BACK);
+                    ps.add("Flikar");
+                }
+                pairs = ps.toArray(new String[0]);
             } else {
                 pairs = new String[] {"OK", "Välj", Theme.BACK, "Stäng"};
             }
             lastHintPairs = pairs;
-            catalogue.setHint(Ui.hints(pairs));
+            catalogue.setHintPairs(pairs);
             return;
         }
         lastHintPairs = new String[0];
+    }
+
+    private String cardOkLabel(CatalogueView.Card c) {
+        if (c == null || c.key == null) return null;
+        if (c.key.equals("none") || c.key.equals("short")) return null;
+        if (c.key.equals("error")) return "Försök igen";
+        if (c.key.startsWith("ch:")) return "Titta direkt";
+        if (c.key.startsWith("rec:") || c.key.startsWith("sug:")) return "Sök";
+        if (c.key.startsWith("my:")) {
+            for (Api.Saved sv : library.starred()) if (c.key.equals("my:" + sv.id)) return sv.series ? "Öppna" : "Spela";
+            return "Öppna";
+        }
+        if (c.key.startsWith("r:")) {
+            for (Api.Asset a : results) if (c.key.equals("r:" + a.id)) return a.isSeries ? "Öppna" : "Spela";
+        }
+        return "Spela";
+    }
+
+    private boolean cardHasSheet(CatalogueView.Card c) {
+        if (c == null || c.key == null) return false;
+        return c.key.startsWith("my:") || c.key.startsWith("cw:") || c.key.startsWith("ch:")
+                || c.key.startsWith("rec:") || c.key.startsWith("r:");
+    }
+
+    private boolean catalogueOkDown, catalogueHoldDone;
+    private final Runnable catalogueHold = () -> {
+        catalogueHoldDone = true;
+        cardSheet(catalogue.focusedCard());
+    };
+
+    /** Held OK on a catalogue/search card (B7): opens the universal Picker sheet with contextual actions. */
+    private void cardSheet(CatalogueView.Card c) {
+        if (c == null || !cardHasSheet(c)) return;
+        if (c.key.startsWith("rec:")) {
+            recentSheet(c.title);
+            return;
+        }
+        List<PickerView.Row> rows = new ArrayList<>();
+        if (c.key.startsWith("ch:")) {
+            String cid = c.key.substring(3);
+            int idx = -1;
+            for (int i = 0; i < channels.size(); i++) if (channels.get(i).id.equals(cid)) { idx = i; break; }
+            if (idx < 0) return;
+            final int chIdx = idx;
+            Api.Channel ch = channels.get(chIdx);
+            Api.Program air = onAirNow(ch);
+            rows.add(PickerView.Row.action("Titta direkt", (Runnable) () -> {
+                closePicker();
+                closeBrowser();
+                tune(chIdx);
+            }));
+            if (hasStartOver(air)) {
+                rows.add(PickerView.Row.action("Från början " + hhmm.format(new Date(air.startMs)), (Runnable) () -> {
+                    closePicker();
+                    closeBrowser();
+                    if (chIdx != current) tune(chIdx);
+                    onAir.put(ch.id, air);
+                    playStartOver(air, C.TIME_UNSET);
+                }));
+            }
+            rows.add(PickerView.Row.action("Visa i tablå", (Runnable) () -> {
+                closePicker();
+                tabs.setActive(TabsView.TABLA);
+                if (gridOpen) grid.goNow(chIdx, Clock.now());
+            }));
+        } else if (c.key.startsWith("my:") || c.key.startsWith("cw:")) {
+            Api.Saved sv = null;
+            boolean fromCw = c.key.startsWith("cw:");
+            String id = c.key.substring(3);
+            for (Api.Saved s : fromCw ? library.continueWatching : library.starred()) if (id.equals(s.id)) { sv = s; break; }
+            if (sv == null) return;
+            final Api.Saved target = sv;
+            if (fromCw && target.positionMs >= Library.RESUME_MIN_MS) {
+                rows.add(PickerView.Row.action("Spela från början", (Runnable) () -> {
+                    closePicker();
+                    closeBrowser();
+                    playSaved(target, new Item("", null), true);
+                }));
+            }
+            if (target.series) {
+                rows.add(PickerView.Row.action("Öppna serien", (Runnable) () -> {
+                    closePicker();
+                    openSavedSeries(target);
+                }));
+            }
+            boolean in = library.inMyList(target.id);
+            rows.add(PickerView.Row.action(in ? "Ta bort från Min lista" : "Lägg till i Min lista", (Runnable) () -> {
+                closePicker();
+                toggleMyList(target.id, target.title, target.series);
+                rebuildCatalogue();
+            }));
+            if (fromCw) {
+                rows.add(PickerView.Row.action("Ta bort från Fortsätt titta", (Runnable) () -> {
+                    closePicker();
+                    library.hide(target.id);
+                    libraryChanged();
+                    rebuildCatalogue();
+                }));
+            }
+        } else if (c.key.startsWith("r:")) {
+            Api.Asset hit = null;
+            String id = c.key.substring(2);
+            for (Api.Asset a : results) if (id.equals(a.id)) { hit = a; break; }
+            if (hit == null) return;
+            final Api.Asset target = hit;
+            rows.add(PickerView.Row.action(target.isSeries ? "Öppna serien" : "Spela", (Runnable) () -> {
+                closePicker();
+                openCard(c);
+            }));
+            boolean in = library.inMyList(target.id);
+            rows.add(PickerView.Row.action(in ? "Ta bort från Min lista" : "Lägg till i Min lista", (Runnable) () -> {
+                closePicker();
+                toggleMyList(target.id, target.title, target.isSeries);
+            }));
+        }
+        if (rows.isEmpty()) return;
+        picker.setOnClose(this::focusShelves);
+        openPicker("Alternativ", c.title, rows, 0);
     }
 
     /**
@@ -4498,6 +4679,10 @@ public final class MainActivity extends Activity {
 
     List<Api.Program> cachedGuideForTest(String channelId) {
         return cachedGuide(channelId);
+    }
+
+    void replaceGuideForTest(String channelId, List<Api.Program> list) {
+        guideCache.put(channelId, new CachedGuide(list, Clock.now()));
     }
 
     /** Plays a programme's catch-up the way Tablå's OK does. */
@@ -4744,6 +4929,22 @@ public final class MainActivity extends Activity {
 
         // Surface 2, Katalog & Sök lens: the tab row, the shelves, the field and the in-app keyboard.
         if (catalogueOpen) {
+            // Held OK on a catalogue/search card (B7): handle both ACTION_DOWN and ACTION_UP before early return.
+            if (isOk(k) && catalogue.hasFocus() && !searchFieldFocus && !keyboard.hasFocus()) {
+                if (down) {
+                    if (e.getRepeatCount() == 0) {
+                        catalogueOkDown = true;
+                        catalogueHoldDone = false;
+                        ui.postDelayed(catalogueHold, ViewConfiguration.getLongPressTimeout());
+                    }
+                } else if (e.getAction() == KeyEvent.ACTION_UP) {
+                    ui.removeCallbacks(catalogueHold);
+                    boolean was = catalogueOkDown && !catalogueHoldDone;
+                    catalogueOkDown = false;
+                    if (was) openCard(catalogue.focusedCard());
+                }
+                return true;
+            }
             if (!down) return super.dispatchKeyEvent(e);
             if (k == KeyEvent.KEYCODE_GUIDE) { // Guide always shows Tablå
                 openBrowser(TabsView.TABLA);
@@ -4791,7 +4992,7 @@ public final class MainActivity extends Activity {
                     default: return true;
                 }
             }
-            // The shelves have the focus.
+            // The shelves have the focus (OK/held OK handled above before the !down guard).
             if (!catalogue.hasFocus()) return super.dispatchKeyEvent(e);
             switch (k) {
                 case KeyEvent.KEYCODE_DPAD_LEFT: {
@@ -4818,11 +5019,6 @@ public final class MainActivity extends Activity {
                     updateHint();
                     return true;
                 }
-                case KeyEvent.KEYCODE_DPAD_CENTER:
-                case KeyEvent.KEYCODE_ENTER:
-                case KeyEvent.KEYCODE_NUMPAD_ENTER:
-                    if (e.getRepeatCount() == 0) openCard(catalogue.focusedCard());
-                    return true;
                 default:
                     return super.dispatchKeyEvent(e);
             }
@@ -5171,12 +5367,12 @@ public final class MainActivity extends Activity {
      * keys stop ({@link #seekChannel}). A film or an episode seeks inside its own stream.
      */
     private void seek(long deltaMs) {
-        if (boundaryChannel() != null && channelTimeline() && (player == null || zapStartMs == 0)) {
-            seekChannel(deltaMs); // needs no player: the harness rewinds into start-over this way
+        if (boundaryChannel() != null && channelTimeline()) {
+            seekChannel(deltaMs); // instant on the channel's timeline even while a previous jump is loading
             return;
         }
         if (player == null) return;
-        if (zapStartMs > 0) { // the stream is still loading
+        if (zapStartMs > 0) { // VOD still loading
             pendingSeekMs += deltaMs;
             return;
         }
@@ -5195,15 +5391,35 @@ public final class MainActivity extends Activity {
         return playingLive || playingStartOver || (delayedChannel != null && delayedProgramme != null);
     }
 
+    /** Two programme instances name the same broadcast slot (a guide refresh creates new Api.Program objects). */
+    private static boolean sameProgramme(Api.Program a, Api.Program b) {
+        if (a == b) return true;
+        if (a == null || b == null) return false;
+        if (a.id != null && !a.id.isEmpty() && a.id.equals(b.id)) return true;
+        return a.startMs > 0 && a.startMs == b.startMs && a.endMs == b.endMs;
+    }
+
     /** Where playback is now, as a broadcast moment on the channel's timeline. */
     private long playheadMs() {
-        if (player == null || zapStartMs > 0) return liveNowMs();
+        if (player == null || zapStartMs > 0) {
+            if (loadHeadMs != C.TIME_UNSET) return loadHeadMs;
+            if (playingStartOver && startOverAtMs != C.TIME_UNSET) return startOverAtMs;
+            if (delayedProgramme != null) return delayedProgramme.startMs + playingResumeMs;
+            return liveNowMs();
+        }
         if (playingLive && !timeShiftWindow()) return liveNowMs();
         if (player.isCurrentMediaItemDynamic()) {
             long ws = windowStartMs();
-            return ws == C.TIME_UNSET ? liveNowMs() : ws + Math.min(player.getCurrentPosition(), livePosition());
+            long raw = ws == C.TIME_UNSET ? liveNowMs() : ws + Math.min(player.getCurrentPosition(), livePosition());
+            return heldHead(raw);
         }
-        return delayedProgramme != null ? delayedProgramme.startMs + player.getCurrentPosition() : liveNowMs();
+        if (delayedProgramme != null) {
+            long raw = delayedProgramme.startMs + player.getCurrentPosition();
+            // Catch-up streams can have post-roll padding past EPG endMs; clamp inside the slot so here stays accurate.
+            long maxMs = Math.max(delayedProgramme.startMs, delayedProgramme.endMs - 1000);
+            return heldHead(Math.max(delayedProgramme.startMs, Math.min(raw, maxMs)));
+        }
+        return liveNowMs();
     }
 
     /** The programme that holds this broadcast moment on {@code ch}, from the one guide cache (X3), else null. */
@@ -5229,16 +5445,39 @@ public final class MainActivity extends Activity {
         if (player.isCurrentMediaItemDynamic()) {
             long ws = windowStartMs();
             if (playingStartOver) {
-                // The programme the session started from (a refetched guide holds another object for it), or any
-                // moment inside the window: it opens a few seconds to a minute before the broadcast start, and a
-                // scrub from there must seek in this stream, not load the catch-up of the programme before.
-                if (startOverProgramme != null && p.startMs == startOverProgramme.startMs) return true;
-                long dur = player.getDuration();
-                return ws != C.TIME_UNSET && dur != C.TIME_UNSET && t >= ws && t <= ws + dur;
+                // Only hold the programme this start-over session belongs to (by identity or slot, never a neighbour).
+                return sameProgramme(startOverProgramme, p);
             }
             return ws != C.TIME_UNSET && t >= ws && t <= liveNowMs();
         }
-        return delayedProgramme == p;
+        return sameProgramme(delayedProgramme, p);
+    }
+
+    /** Max EPG gap bridged seamlessly when scrubbing across a missing-schedule slot between two playable programmes. */
+    private static final long GAP_BRIDGE_MS = 15 * 60_000L;
+
+    /**
+     * Furthest playable boundary from {@code from} toward {@code target} in the channel's guide. When a large
+     * held-key step (2 min / 10 min) overshoots past playable programmes into an unplayable one, stop at the real
+     * playable edge instead of bouncing all the way back to {@code here}.
+     */
+    private long furthestPlayableEdge(Api.Channel ch, Api.Program here, long target, boolean backward) {
+        List<Api.Program> g = cachedGuide(ch.id);
+        long fallback = backward ? here.startMs : here.endMs - 1;
+        if (g == null || g.isEmpty()) return fallback;
+        int hi = -1;
+        for (int i = 0; i < g.size(); i++) if (sameProgramme(g.get(i), here)) { hi = i; break; }
+        if (hi < 0) return fallback;
+        long edge = fallback;
+        int step = backward ? -1 : 1;
+        for (int i = hi + step; i >= 0 && i < g.size(); i += step) {
+            Api.Program cand = g.get(i);
+            long probe = backward ? cand.endMs - 1 : cand.startMs;
+            if (!playableAt(cand, probe)) break;
+            edge = backward ? cand.startMs : cand.endMs - 1;
+            if (backward ? cand.startMs <= target : cand.endMs >= target) break;
+        }
+        return edge;
     }
 
     /**
@@ -5267,18 +5506,30 @@ public final class MainActivity extends Activity {
                 osd.status("Hämtar tablån …", false);
                 return;
             }
+            // Bridge a short EPG gap between two playable programmes instead of treating the gap as a dead wall.
+            if (there == null && cachedGuide(ch.id) != null) {
+                Api.Program bridged = deltaMs < 0 ? programmeBefore(ch, t) : programmeAfter(ch, t);
+                if (bridged != null && !sameProgramme(bridged, here)) {
+                    long gapMs = deltaMs < 0 ? t - bridged.endMs : bridged.startMs - t;
+                    long probe = deltaMs < 0 ? Math.max(bridged.startMs, bridged.endMs - 15_000) : bridged.startMs;
+                    if (gapMs >= 0 && gapMs <= GAP_BRIDGE_MS && probe < live && playableAt(bridged, probe)) {
+                        there = bridged;
+                        t = probe;
+                    }
+                }
+            }
             if (here == null && there == null) {
                 if (cursorMs == C.TIME_UNSET) showChannelOsd(ch);
                 osd.status("Går inte att spola tillbaka", false);
                 return;
             }
-            if (there == null || !playableAt(there, t)) { // the neighbour has nothing to play: stop at the edge
-                if (here == null || there == here) {
+            if (there == null || !playableAt(there, t)) { // the neighbour has nothing to play: stop at the playable edge
+                if (here == null || sameProgramme(there, here)) {
                     if (cursorMs == C.TIME_UNSET) showChannelOsd(ch);
                     osd.status("Går inte att spola tillbaka", false);
                     return;
                 }
-                long edge = deltaMs < 0 ? here.startMs : here.endMs - 1;
+                long edge = furthestPlayableEdge(ch, here, t, deltaMs < 0);
                 if (!edgeSaid) osd.status("Går inte att spola vidare här", false);
                 edgeSaid = true;
                 if (edge == from) { // already at the edge
@@ -5370,11 +5621,19 @@ public final class MainActivity extends Activity {
             if (player.isCurrentMediaItemDynamic() && streamHolds(p, t)) {
                 long ws = windowStartMs();
                 if (ws != C.TIME_UNSET) {
-                    player.seekTo(Math.max(0, Math.min(t - ws, livePosition())));
+                    long targetPos = Math.max(0, Math.min(t - ws, livePosition()));
+                    loadHeadMs = t;
+                    loadHeadSinceMs = Clock.now();
+                    player.seekTo(targetPos);
+                    showPosition(targetPos, false);
                     return;
                 }
-            } else if (!player.isCurrentMediaItemDynamic() && delayedProgramme == p) {
-                player.seekTo(Math.max(0, Math.min(t - p.startMs, Math.max(0, player.getDuration() - 1000))));
+            } else if (!player.isCurrentMediaItemDynamic() && sameProgramme(delayedProgramme, p)) {
+                long targetPos = Math.max(0, Math.min(t - p.startMs, Math.max(0, player.getDuration() - 1000)));
+                loadHeadMs = t;
+                loadHeadSinceMs = Clock.now();
+                player.seekTo(targetPos);
+                showPosition(targetPos, false);
                 return;
             }
         }
@@ -5393,9 +5652,12 @@ public final class MainActivity extends Activity {
             c.channel = src.channel;
             c.programme = src.programme;
             c.durationMs = src.durationMs;
-            c.startPositionMs = Math.max(0, t - p.startMs);
+            long span = Math.max(0, p.endMs - p.startMs);
+            long offset = Math.max(0, t - p.startMs);
+            if (span > 10_000) offset = Math.min(offset, span - 5_000); // never land right on EOF and bounce
+            c.startPositionMs = offset;
             playFromPanel(c, null);
-            loadHeadMs = t;
+            loadHeadMs = p.startMs + offset;
             loadHeadSinceMs = now;
         } else if (hasStartOver(p)) {
             Log.i(TAG, "timeline: " + p.title + " from its start-over at " + new java.util.Date(t));
@@ -5431,14 +5693,16 @@ public final class MainActivity extends Activity {
             if (ws == C.TIME_UNSET) return;
             long live = ws + livePosition(), head = heldHead(ws + Math.min(pos, livePosition()));
             Api.Program p = playingStartOver ? startOverProgramme : current < 0 ? null : onAirNow(channels.get(current));
-            long start = p != null ? Math.min(p.startMs, ws) : ws;
+            long start = p != null ? p.startMs : ws;
             long end = p != null ? Math.max(p.endMs, live) : live;
+            head = Math.max(start, Math.min(end, head));
             String title = p != null ? p.title : playingTitle;
             Api.Channel ch = delayedChannel != null ? delayedChannel : current < 0 ? null : channels.get(current);
             showTimelineFrame(ch, title, start, end, live, head); // one frame, live window or start-over stream (U0)
         } else if (delayedChannel != null && delayedProgramme != null) { // catch-up: the programme on its channel (U0)
             Api.Program p = delayedProgramme;
-            showTimelineFrame(delayedChannel, p.title, p.startMs, p.endMs, liveNowMs(), heldHead(p.startMs + pos));
+            long head = Math.max(p.startMs, Math.min(p.endMs, heldHead(p.startMs + pos)));
+            showTimelineFrame(delayedChannel, p.title, p.startMs, p.endMs, liveNowMs(), head);
         } else {
             osd.showSeek(playingEyebrow, playingTitle, pos, dur);
             buildActions();
@@ -5546,15 +5810,17 @@ public final class MainActivity extends Activity {
         so.accessControl = p.startOver.accessControl;
         so.channel = p.startOver.channel != null ? p.startOver.channel : current >= 0 ? channels.get(current) : null;
         so.programme = p;
+        long bcStart = PlaceStore.start(p);
+        long target = atMs == C.TIME_UNSET ? bcStart : atMs;
         // Position 0 is the window start, a few seconds before the broadcast start; the exact position
         // is set when the window is known (onTimelineChanged), before the first frame.
-        so.startPositionMs = atMs == C.TIME_UNSET ? 0 : Math.max(0, atMs - p.broadcastStartMs);
+        so.startPositionMs = Math.max(0, target - bcStart);
         long live = liveNowMs();
         playingEyebrow = startOverEyebrow(so.channel);
-        showTimelineFrame(so.channel, p.title, p.startMs, p.endMs, live, atMs == C.TIME_UNSET ? p.broadcastStartMs : atMs);
+        showTimelineFrame(so.channel, p.title, p.startMs, p.endMs, live, target);
         flashOverlay();
         play(so, false);
-        startOverAtMs = atMs;
+        startOverAtMs = target;
         startOverProgramme = p;
     }
 
@@ -5570,11 +5836,21 @@ public final class MainActivity extends Activity {
     private Api.Program delayedProgramme;
     /** The programmes after the current one, fetched about 90 s before its end; null until then. */
     private List<Api.Program> upcoming;
-    private boolean fetchingUpcoming, continuing;
+    private long upcomingFetchedAtMs;
+    private boolean fetchingUpcoming, continuing, upcomingRetried;
+    private Runnable pendingUpcoming;
 
     /** True once a second: prefetches what follows, and ends a start-over at the broadcast end. */
     private void watchDelayedEnd() {
         if (delayedProgramme == null || continuing) return;
+        if (paused || cursorMs != C.TIME_UNSET) return; // never hijack playback while paused or scrubbing
+        // If STATE_ENDED was held off right after a boundary jump and the viewer let it stay at the end past the hold-off, continue now.
+        if (!playingStartOver && player.getPlaybackState() == Player.STATE_ENDED
+                && Clock.now() - userJumpAtMs >= USER_JUMP_HOLD_MS) {
+            Log.i(TAG, dbgState("STATE_ENDED hold-off elapsed: continueDelayed"));
+            continueDelayed();
+            return;
+        }
         long left = delayedRemainingMs();
         if (left == C.TIME_UNSET) {
             if (dbgEvery(dbgNextTick)) Log.i(TAG, dbgState("delayedRemainingMs unknown: duration="
@@ -5584,14 +5860,10 @@ public final class MainActivity extends Activity {
         }
         if (left < 90_000) fetchUpcoming(null);
         // A start-over stream may run on past its programme; the programme ends at the broadcast end.
-        if (playingStartOver && left <= 0) {
+        if (playingStartOver && left <= 0 && Clock.now() - userJumpAtMs >= USER_JUMP_HOLD_MS) {
             Log.i(TAG, dbgState("start-over past broadcast end: continueDelayed"));
             continueDelayed();
         }
-        // A static catch-up that reached the end of its stream: the same continue, but not right
-        // after a viewer's boundary jump (the jump landed near the end on purpose; the auto-continue
-        // would undo the rewind at once — the bounce-back seen on the TV, 2026-10-17). STATE_ENDED
-        // reaches continueDelayed through the player callback, so the hold-off lives there.
     }
 
     /** Playback time left in the delayed programme, or C.TIME_UNSET when unknown. */
@@ -5637,8 +5909,12 @@ public final class MainActivity extends Activity {
             if (then != null) then.run();
             return;
         }
-        if (fetchingUpcoming && then == null) return;
+        if (fetchingUpcoming) {
+            if (then != null) pendingUpcoming = then; // attach to the in-flight prefetch instead of duplicating the query
+            return;
+        }
         fetchingUpcoming = true;
+        pendingUpcoming = then;
         final Api.Channel ch = delayedChannel;
         final Api.Program prev = delayedProgramme;
         Log.i(TAG, "F14 fetchUpcoming: " + ch.name + " after " + prev.title + " (" + clock(prev.endMs) + ")"
@@ -5654,11 +5930,14 @@ public final class MainActivity extends Activity {
             final List<Api.Program> got = next;
             ui.post(() -> {
                 fetchingUpcoming = false;
-                if (delayedProgramme != prev) {
+                Runnable run = pendingUpcoming;
+                pendingUpcoming = null;
+                if (!sameProgramme(delayedProgramme, prev)) {
                     Log.i(TAG, "F14 fetchUpcoming landed after playback moved on: " + prev.title + " -> " + (delayedProgramme == null ? "null" : delayedProgramme.title));
                     return; // playback moved on
                 }
                 upcoming = got;
+                upcomingFetchedAtMs = Clock.now();
                 StringBuilder sb = new StringBuilder("F14 upcoming of " + ch.name + " after " + prev.title + ": " + got.size());
                 for (Api.Program n : got) {
                     sb.append("\n  ").append(clock(n.startMs)).append('-').append(clock(n.endMs)).append(' ').append(n.title)
@@ -5666,7 +5945,7 @@ public final class MainActivity extends Activity {
                             .append(" bcStart=").append(n.broadcastStartMs > 0 ? clock(n.broadcastStartMs) : "-");
                 }
                 Log.i(TAG, sb.toString());
-                if (then != null) then.run();
+                if (run != null) run.run();
             });
         });
     }
@@ -5688,11 +5967,22 @@ public final class MainActivity extends Activity {
                 + "), now " + clock(now) + ", " + (upcoming == null ? "no upcoming list" : upcoming.size() + " candidates"));
         int hops = 0;
         for (Api.Program n : upcoming) {
-            if (n.id.equals(prev.id) || n.startMs < prev.endMs - 60_000) continue; // the one that just ended
+            if (sameProgramme(n, prev) || n.startMs < prev.endMs - 60_000) continue; // the one that just ended
             if (++hops > 3 || n.startMs > now) {
                 Log.i(TAG, "F14 stop after " + (hops > 3 ? "3 hops" : "a programme not broadcast yet")
                         + ": " + n.title + " starts " + clock(n.startMs));
                 break; // nothing playable soon, or not broadcast yet
+            }
+            // If prefetched 90 s early before the next show started or finished, its startOver/catchup flags can be stale:
+            // refetch once at handover time before skipping it or dropping to live.
+            boolean missingOption = (n.endMs <= now && n.catchup == null)
+                    || (n.endMs > now && n.startOver == null && now - PlaceStore.start(n) >= OsdView.LIVE_SLACK_MS);
+            if (missingOption && !upcomingRetried && now - upcomingFetchedAtMs > 5_000) {
+                upcomingRetried = true;
+                upcoming = null;
+                Log.i(TAG, "F14 stale upcoming for " + n.title + ": refetching at handover");
+                fetchUpcoming(this::playNextDelayed);
+                return;
             }
             if (n.endMs <= now && n.catchup != null) {
                 Log.i(TAG, "continue with catch-up: " + n.title);
@@ -5706,9 +5996,10 @@ public final class MainActivity extends Activity {
                 return;
             }
             if (n.endMs > now) { // on air
-                if (n.startOver == null || now - n.broadcastStartMs < OsdView.LIVE_SLACK_MS) {
+                long bcStart = PlaceStore.start(n);
+                if (n.startOver == null || now - bcStart < OsdView.LIVE_SLACK_MS) {
                     Log.i(TAG, "F14 " + (n.startOver == null ? "no start-over option for the on-air next: " : "next on air for under "
-                            + (OsdView.LIVE_SLACK_MS / 1000) + " s: ") + n.title + " (bcStart " + clock(n.broadcastStartMs) + ")");
+                            + (OsdView.LIVE_SLACK_MS / 1000) + " s: ") + n.title + " (bcStart " + clock(bcStart) + ")");
                     break;
                 }
                 Log.i(TAG, "continue with start-over: " + n.title);
@@ -5861,13 +6152,11 @@ public final class MainActivity extends Activity {
                 rows.add(PickerView.Row.header(r.label));
                 continue;
             }
-            String value = r.sub;
-            if (r.selected && value == null) value = "Spelas";
-            rows.add(new PickerView.Row(r.label, value, PickerView.Row.VALUE, (java.util.function.IntConsumer) d -> {
+            rows.add(PickerView.Row.option(r.label, r.sub, r.selected, (Runnable) () -> {
                 chooseTrack(r);
                 picker.setContent("Ljud och text", playingTitle == null || playingTitle.isEmpty() ? "Ljud och text" : playingTitle,
                         trackRows(), picker.focus());
-            }, false));
+            }));
         }
         return rows;
     }

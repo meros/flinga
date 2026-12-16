@@ -627,6 +627,25 @@ public class Screens {
         }
     }
 
+    /** Held OK on a Katalog & Sök card opens its Alternativ picker (B7) and Back restores the card. */
+    static final String CATALOGUE_HOLD = String.join(";",
+            "wait:300", "search:bonde", "wait:800",
+            "key:DPAD_DOWN", "expectcard:Bonde söker fru", "expecthint:Håll OK",
+            "hold:DPAD_CENTER", "expectpicker:Alternativ", "expectpicker:Öppna serien", "key:DPAD_DOWN", "expectpicker:Min lista", "shot:95-catalogue-card-picker",
+            "key:BACK", "expect:browser:katalog", "expectcard:Bonde söker fru",
+            // Also verify ← cycles Picker VALUE rows backward cleanly (Bildformat).
+            "key:BACK", "key:BACK", "expect:video",
+            "key:DPAD_CENTER", "key:DPAD_RIGHT*3", "expectfocuspill:Alternativ", "key:DPAD_CENTER",
+            "key:DPAD_DOWN*3", "expectpicker:Bildformat", "expectformat:contain",
+            "key:DPAD_LEFT", "expectformat:cover",
+            "key:DPAD_RIGHT", "expectformat:contain");
+
+    @Test
+    public void catalogueHold() throws Exception {
+        Assume.assumeTrue(System.getProperty("scenario", "").isEmpty());
+        run(CATALOGUE_HOLD, true, "catalogue-hold");
+    }
+
     private int osdChanges;
     private long gridWindow;
 

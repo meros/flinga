@@ -2,9 +2,23 @@
 
 An independent, lightweight Android TV client. The design system is small on purpose: a few tokens,
 a handful of components, all platform Views drawn in code. Implementation lives in
-`app/src/main/java/se/lite/play/ui/` (`Theme`, `Ui`, `RowView`, `RowAdapter`, `OsdView`, `TabsView`,
+`app/src/main/java/se/lite/play/ui/` (`Theme`, `Surface`, `Ui`, `RowView`, `RowAdapter`, `OsdView`, `TabsView`,
 `CatalogueView`, `PickerView`, `KeyboardView`, `HeroView`, `LoginView`, `Snack`). Behaviour (keys, navigation,
 wording) is in `UX.md`; this file owns the look. Change a value here first, then in `Theme.java`.
+
+> **Visual polish & dimensional depth (2026-12-16).** Flat fills are lifted with subtle, zero-allocation
+> vertical tonal sheen and crisp 1 dp hairlines via `Surface` (pre-allocated unit `LinearGradient`s + `Matrix`,
+> zero per-frame allocations, zero running animations): focused pills/cards/rows get a soft outer ambient halo
+> and cool top-to-bottom sheen (`Surface.drawFocus`); resting pills and keyboard keys use translucent glass
+> (`Surface.drawGlass`); cards and EPG blocks use subtly lit tonal surfaces (`Surface.drawCard`); progress bars
+> use a luminous purple-to-lavender gradient (`Surface.drawProgress`); and the picker (`PickerView`) floats
+> inset inside `SAFE_X` with a soft drop shadow, hairline header/footer dividers, a clipped scrollable rows
+> region with top/bottom fade masks, dynamic label/value width sharing, `‹ value ›` inline cycle cues, and
+> contextual bold-key hints. `TabsView` adds a fixed-slot focused-programme readout beside the tabs on Tablå
+> (full title, `• NU` / `SE I EFTERHAND`, channel, and broadcast span), `OsdView` aligns the first pill flush
+> with `SAFE_X` and adds crisp vector `||`/`▶` glyphs and a high-contrast white scrub-time pill, `CatalogueView`
+> clips posters to rounded corners with soft scroll fades and vector empty-art emblems, `HeroView` adds a subtle
+> bottom vignette behind the footer, and `LoginView` adds a subtle radial ambient glow and accent code bar.
 
 > **Clean room (2026-10-18, as built 2026-10-19).** The rail, the panel and its sheets are gone. The
 > surfaces are the video with one unified strip, the browser (the tab row over the guide grid or the

@@ -275,6 +275,16 @@ public class TrackPolicyTest {
         }
         assertEquals(Arrays.asList("Automatisk", "Alltid på", "Av", "Automatisk"), Arrays.asList(subs));
         assertEquals(Arrays.asList("Automatisk", "Svenska", "Engelska", "Original", "Automatisk"), Arrays.asList(audio));
+        // Stepping backward (← in Picker) cycles in reverse.
+        TrackPrefs b = prefs();
+        b.prevSubtitleMode();
+        assertEquals("Av", b.subtitleLabel());
+        b.prevSubtitleMode();
+        assertEquals("Alltid på", b.subtitleLabel());
+        b.prevAudio();
+        assertEquals("Original", b.audioLabel(SV));
+        b.prevAudio();
+        assertEquals("Engelska", b.audioLabel(SV));
     }
 
     @Test

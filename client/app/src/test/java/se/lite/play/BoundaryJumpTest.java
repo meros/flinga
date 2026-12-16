@@ -129,6 +129,64 @@ public class BoundaryJumpTest {
     }
 
     @Test
+    public void scrubbingInsideSameProgrammeAfterGuideRefreshSeeksInPlace() throws Exception {
+        startCatchupPlaying("Fråga Lund");
+        // Replace the guide cache entry with a freshly parsed copy (distinct Api.Program instances).
+        List<Api.Program> fresh = new java.util.ArrayList<>();
+        for (Api.Program orig : a.cachedGuideForTest(a.playingChannelIdForTest())) {
+            Api.Program copy = new Api.Program();
+            copy.id = orig.id;
+            copy.title = orig.title;
+            copy.startMs = orig.startMs;
+            copy.endMs = orig.endMs;
+            copy.catchup = orig.catchup;
+            copy.startOver = orig.startOver;
+            copy.broadcastStartMs = orig.broadcastStartMs;
+            copy.broadcastEndMs = orig.broadcastEndMs;
+            fresh.add(copy);
+        }
+        a.replaceGuideForTest(a.playingChannelIdForTest(), fresh);
+        Api.Program before = a.delayedProgrammeForTest();
+        a.scrubForTest(+60_000); // stays inside Fråga Lund
+        a.commitSeekForTest();
+        settle();
+        assertTrue("sought in-place instead of reloading the stream", before == a.delayedProgrammeForTest());
+        assertEquals("Fråga Lund", a.playingTitleForTest());
+    }
+
+    @Test
+    public void scrubbingAgainWhilePreviousJumpLoadsContinuesFromRequestedMoment() throws Exception {
+        startCatchupPlaying("Fråga Lund");
+        a.scrubForTest(-30_000); // into Lokala nyheter, 15 s before its end
+        a.commitSeekForTest(); // starts loading Lokala nyheter (zapStartMs > 0, loadHeadMs set)
+        // Before the stream reports READY, press ← again: must continue backwards inside Lokala nyheter, not jump back to live!
+        a.scrubForTest(-60_000);
+        assertEquals("still scrubbing backwards inside Lokala nyheter", "Lokala nyheter", a.cursorProgrammeForTest());
+    }
+
+    @Test
+    public void largeStepOvershootingIntoUnplayableStopsAtFurthestPlayableEdge() throws Exception {
+        // From a programme whose previous neighbour IS playable, and the one before that is NOT playable:
+        // a huge backward step (-4 h) must stop at the furthest playable start, not bounce back to here.
+        startCatchupPlaying("Queen of the castle");
+        // Move forward into the programme after Queen of the castle first so we have: [unplayable Greven] [playable Queen] [next]
+        Api.Program queen = a.delayedProgrammeForTest();
+        List<Api.Program> guide = a.cachedGuideForTest(a.playingChannelIdForTest());
+        int qi = guide.indexOf(queen);
+        if (qi + 1 < guide.size() && guide.get(qi + 1).catchup != null) {
+            Api.Program after = guide.get(qi + 1);
+            a.playCatchupForTest(after);
+            settle();
+            player.ready(after.endMs - after.startMs, 15_000);
+            a.playerReadyForTest();
+            settle();
+            a.scrubForTest(-90 * 60_000L); // overshoots Queen of the castle into Greven från gränden (no catch-up)
+            assertEquals("stopped inside the furthest playable programme (Queen of the castle)",
+                    "Queen of the castle", a.cursorProgrammeForTest());
+        }
+    }
+
+    @Test
     public void aNeighbourWithoutAnOptionToPlayIsAHardBoundary() throws Exception {
         // Queen of the castle (-5.89 h..-5.14 h) has catch-up; the programme before it, Greven från
         // gränden, has none: backwards across the start stops at the edge.
@@ -181,6 +239,7 @@ public class BoundaryJumpTest {
     /** A minimal player: one static, seekable media item whose position the test moves. */
     private static final class StubPlayer extends androidx.media3.common.SimpleBasePlayer {
         private long durationUs, positionUs = 30_000;
+        int seekCalls;
 
         StubPlayer(Looper looper) {
             super(looper);
@@ -190,6 +249,14 @@ public class BoundaryJumpTest {
             this.durationUs = durationMs * 1000;
             this.positionUs = positionMs * 1000;
             invalidateState();
+        }
+
+        @Override
+        protected com.google.common.util.concurrent.ListenableFuture<?> handleSeek(int mediaItemIndex, long positionMs, int seekCommand) {
+            seekCalls++;
+            positionUs = Math.max(0, positionMs) * 1000;
+            invalidateState();
+            return com.google.common.util.concurrent.Futures.immediateVoidFuture();
         }
 
         @Override

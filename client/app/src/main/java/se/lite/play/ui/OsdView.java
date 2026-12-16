@@ -59,7 +59,10 @@ public class OsdView extends View {
     private final RectF rect = new RectF();
     private final RectF dst = new RectF();
     private final GradientDrawable scrim = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            new int[] {0x00000000, 0x4D000000, 0xB3000000, Theme.SCRIM_OSD});
+            new int[] {0x00000000, 0x26000000, 0x6E000000, 0xC4000000, 0xEB000000});
+    private final Surface surf = new Surface();
+    private final android.graphics.Path pillIcon = new android.graphics.Path();
+    private final Paint pillBorder = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Runnable hide = () -> hideNow();
     private Runnable onHide;
 
@@ -130,13 +133,13 @@ public class OsdView extends View {
         logoSizes = new float[] {Theme.sp(c, Theme.TEXT_TITLE), Theme.sp(c, Theme.TEXT_BODY), Theme.sp(c, Theme.TEXT_LABEL)};
         safeX = Theme.dp(c, Theme.OSD_SIDE);
         safeY = Theme.dp(c, Theme.SAFE_Y);
-        top = Theme.dp(c, 72); // gradient lead-in above the first line
+        top = Theme.dp(c, 84); // silky multi-stop gradient lead-in above the first line
         lineGap = Theme.dp(c, Theme.SP_M);
         progH = Theme.dp(c, Theme.PROGRESS_OSD);
         logoW = Theme.dp(c, Theme.OSD_LOGO_W);
         logoH = Theme.dp(c, Theme.OSD_LOGO_H);
         hintGap = Theme.dp(c, Theme.SP_S);
-        headGap = Theme.dp(c, 2);
+        headGap = Theme.dp(c, 5);
         hintPairGap = Theme.dp(c, Theme.SP_XL);
         actionH = Theme.dp(c, Theme.ACTION_H);
         actionPad = Theme.dp(c, Theme.SP_L);
@@ -145,6 +148,8 @@ public class OsdView extends View {
         fill.setStyle(Paint.Style.FILL);
         stroke.setStyle(Paint.Style.STROKE);
         stroke.setStrokeWidth(Theme.dp(c, 3));
+        pillBorder.setStyle(Paint.Style.STROKE);
+        pillBorder.setStrokeWidth(Theme.dp(c, 1));
         for (TextPaint t : new TextPaint[] {display, titleP, label, caption, hintP, logoName, actionP}) t.setFontFeatureSettings("tnum");
         logoName.setTextAlign(Paint.Align.LEFT);
         tintP.setColorFilter(new android.graphics.PorterDuffColorFilter(Theme.TEXT, android.graphics.PorterDuff.Mode.SRC_IN));
@@ -707,14 +712,27 @@ public class OsdView extends View {
             record("live", rect.left, rect.top, rect.right, rect.bottom);
             caption.setColor(Theme.ACCENT_ON_DARK);
             float cw = caption.measureText("DIREKT");
-            float cx = Math.max(x, Math.min(liveX - cw / 2f, barRight - cw)); // clamped inside the bar
-            float cb = cy - pr - stroke.getStrokeWidth() - caption.getFontMetrics().descent - Theme.dp(getContext(), 2); // clear of the focus ring
-            c.drawText("DIREKT", cx, cb, caption);
-            record("liveLabel", cx, cb + caption.getFontMetrics().ascent, cx + cw, cb + caption.getFontMetrics().descent);
+            float dotR = Theme.dp(getContext(), 2.5f);
+            float dotGap = Theme.dp(getContext(), 5);
+            float totalLiveW = dotR * 2 + dotGap + cw;
+            float cx = Math.max(x, Math.min(liveX - totalLiveW / 2f, barRight - totalLiveW)); // clamped inside the bar
+            float cb = cy - pr - stroke.getStrokeWidth() - caption.getFontMetrics().descent - Theme.dp(getContext(), 3); // clear of the focus ring
+            float liveCy = cb + (caption.getFontMetrics().ascent + caption.getFontMetrics().descent) / 2f;
+            fill.setColor(Theme.ACCENT_ON_DARK);
+            c.drawCircle(cx + dotR, liveCy, dotR, fill);
+            c.drawText("DIREKT", cx + dotR * 2 + dotGap, cb, caption);
+            record("liveLabel", cx, cb + caption.getFontMetrics().ascent, cx + totalLiveW, cb + caption.getFontMetrics().descent);
         }
         rect.set(x, cy - r, headX, cy + r);
-        fill.setColor(Theme.ACCENT_ON_DARK); // watched
-        c.drawRoundRect(rect, r, r, fill);
+        surf.drawProgress(c, rect, r, false); // luminous purple watched fill
+        if (focusRow == FOCUS_BAR) { // soft purple halo + crisp focus ring while scrubbing
+            float sw = stroke.getStrokeWidth();
+            fill.setColor(0x44990AE6);
+            c.drawCircle(headX, cy, pr + sw * 2.1f, fill);
+            stroke.setColor(Theme.ACCENT);
+            c.drawCircle(headX, cy, pr + sw, stroke);
+            record("focus", headX - pr - sw, cy - pr - sw, headX + pr + sw, cy + pr + sw);
+        }
         fill.setColor(Theme.TEXT);
         c.drawCircle(headX, cy, pr, fill);
         record("playhead", headX - pr, cy - pr, headX + pr, cy + pr);
@@ -722,15 +740,21 @@ public class OsdView extends View {
         float hl = Math.max(trackL, Math.min(headX - slotEnd / 2f, right - slotEnd - slotGap - slotEnd));
         record("labelHead", hl, hb + label.getFontMetrics().ascent, hl + slotEnd, hb + label.getFontMetrics().descent);
         if (labelHead != null) {
-            label.setColor(Theme.TEXT);
             float hw = label.measureText(labelHead);
-            c.drawText(labelHead, hl + (slotEnd - hw) / 2f, hb, label);
-        }
-        if (focusRow == FOCUS_BAR) { // the one focus look while scrubbing: a ring round the playhead
-            float sw = stroke.getStrokeWidth();
-            stroke.setColor(Theme.ACCENT);
-            c.drawCircle(headX, cy, pr + sw, stroke);
-            record("focus", headX - pr - sw, cy - pr - sw, headX + pr + sw, cy + pr + sw);
+            float tx = hl + (slotEnd - hw) / 2f;
+            if (focusRow == FOCUS_BAR) { // high-contrast time badge while scrubbing
+                float padH = Theme.dp(getContext(), 8), padV = Theme.dp(getContext(), 2);
+                rect.set(tx - padH, hb + label.getFontMetrics().ascent - padV, tx + hw + padH, hb + label.getFontMetrics().descent + padV);
+                fill.setColor(Theme.FOCUS);
+                c.drawRoundRect(rect, Theme.dp(getContext(), Theme.R_S), Theme.dp(getContext(), Theme.R_S), fill);
+                label.setTypeface(Theme.MEDIUM);
+                label.setColor(Theme.ON_FOCUS);
+                c.drawText(labelHead, tx, hb, label);
+                label.setTypeface(Theme.REGULAR);
+            } else {
+                label.setColor(Theme.TEXT);
+                c.drawText(labelHead, tx, hb, label);
+            }
         }
     }
 
@@ -750,43 +774,90 @@ public class OsdView extends View {
      */
     private void drawFooter(Canvas c, float x, float right, float y) {
         record("hints", x, y, right, y + actionH);
-        float hx = pillsDrawn() ? x - actionPad : x; // the first pill's text lines up with the logo, title and bar above
+        float hx = x; // flush with the safe left margin, matching logo, title, bar start and browser tabs
         String[] hints = this.hints;
         if (mode == MODE_BAR) hints = frameHints();
+        float hintsW = measureHints(hints);
+        float pillsRight = hintsW > 0 ? Math.max(x, right - hintsW - hintPairGap) : right;
         if (pillsDrawn()) {
             Paint.FontMetrics am = actionP.getFontMetrics();
             float ab = y + actionH / 2f - (am.ascent + am.descent) / 2f;
+            float iconSz = Theme.dp(getContext(), 11), iconGap = Theme.dp(getContext(), 7);
             boolean rowFocused = focusRow == FOCUS_ACTIONS;
             for (int i = 0; i < actions.length; i++) {
-                float w = actionP.measureText(actions[i]) + 2 * actionPad;
+                String lbl = actions[i];
+                boolean isPause = "Paus".equals(lbl), isPlay = "Spela".equals(lbl);
+                boolean hasIcon = isPause || isPlay;
+                float iconExtra = hasIcon ? iconSz + iconGap : 0;
+                float w = actionP.measureText(lbl) + 2 * actionPad + iconExtra;
                 if (hx + w > right) break;
                 rect.set(hx, y, hx + w, y + actionH);
                 boolean f = rowFocused && i == action;
+                float st1 = Math.max(1f, Theme.dp(getContext(), 1));
                 if (f) {
-                    fill.setColor(Theme.FOCUS);
-                    c.drawRoundRect(rect, actionR, actionR, fill);
+                    surf.drawFocus(c, rect, actionR, st1);
+                } else {
+                    surf.drawGlass(c, rect, actionR, rowFocused, st1);
                 }
                 record("action" + i, rect.left, rect.top, rect.right, rect.bottom);
+                float tx = hx + actionPad;
+                if (hasIcon) {
+                    int ic = f ? Theme.ACCENT : rowFocused ? Theme.TEXT : Theme.TEXT_2;
+                    drawTransportIcon(c, isPlay, tx, rect.centerY(), iconSz, ic);
+                    tx += iconExtra;
+                }
                 actionP.setColor(f ? Theme.ON_FOCUS : rowFocused ? Theme.TEXT : Theme.TEXT_2);
-                c.drawText(actions[i], hx + actionPad, ab, actionP);
+                c.drawText(lbl, tx, ab, actionP);
                 hx += w + actionGap;
             }
-            hx += hintPairGap - actionGap;
         }
-        float b = y + actionH / 2f - (caption.getFontMetrics().ascent + caption.getFontMetrics().descent) / 2f;
-        float hintLeft = hx;
-        for (int i = 0; i + 1 < hints.length && hx < right; i += 2) {
-            String key = hints[i], lbl = hints[i + 1];
-            if (!key.isEmpty()) {
-                caption.setColor(Theme.TEXT_2);
-                c.drawText(key, hx, b, caption);
-                hx += caption.measureText(key) + hintGap;
+        if (hints.length >= 2) {
+            float startX = pillsDrawn() ? Math.max(hx + hintPairGap - actionGap, pillsRight + hintPairGap) : x;
+            if (startX >= right) startX = Math.min(right, hx);
+            float b = y + actionH / 2f - (caption.getFontMetrics().ascent + caption.getFontMetrics().descent) / 2f;
+            float curX = startX;
+            for (int i = 0; i + 1 < hints.length && curX < right; i += 2) {
+                String key = hints[i], lbl = hints[i + 1];
+                if (!key.isEmpty()) {
+                    caption.setColor(Theme.TEXT);
+                    c.drawText(key, curX, b, caption);
+                    curX += caption.measureText(key) + hintGap;
+                }
+                hintP.setColor(Theme.TEXT_2);
+                CharSequence t = TextUtils.ellipsize(lbl, hintP, Math.max(0, right - curX), TextUtils.TruncateAt.END);
+                c.drawText(t, 0, t.length(), curX, b, hintP);
+                curX += hintP.measureText(t, 0, t.length()) + (i + 2 < hints.length ? hintPairGap : 0);
             }
-            hintP.setColor(Theme.TEXT_2); // one step up from TEXT_3: readable at 3 m (B22)
-            CharSequence t = TextUtils.ellipsize(lbl, hintP, Math.max(0, right - hx), TextUtils.TruncateAt.END);
-            c.drawText(t, 0, t.length(), hx, b, hintP);
-            hx += hintP.measureText(t, 0, t.length()) + hintPairGap;
+            record("hintText", startX, b + caption.getFontMetrics().ascent, Math.min(right, curX), b + caption.getFontMetrics().descent);
         }
-        if (hints.length >= 2) record("hintText", hintLeft, b + caption.getFontMetrics().ascent, Math.min(right, hx - hintPairGap), b + caption.getFontMetrics().descent);
+    }
+
+    private float measureHints(String[] pairs) {
+        if (pairs == null || pairs.length < 2) return 0;
+        float w = 0;
+        for (int i = 0; i + 1 < pairs.length; i += 2) {
+            if (i > 0) w += hintPairGap;
+            if (!pairs[i].isEmpty()) w += caption.measureText(pairs[i]) + hintGap;
+            w += hintP.measureText(pairs[i + 1]);
+        }
+        return w;
+    }
+
+    private void drawTransportIcon(Canvas c, boolean play, float left, float cy, float s, int color) {
+        fill.setColor(color);
+        if (play) {
+            pillIcon.reset();
+            pillIcon.moveTo(left + s * 0.12f, cy - s * 0.48f);
+            pillIcon.lineTo(left + s * 0.94f, cy);
+            pillIcon.lineTo(left + s * 0.12f, cy + s * 0.48f);
+            pillIcon.close();
+            c.drawPath(pillIcon, fill);
+        } else {
+            float barW = s * 0.28f, halfH = s * 0.44f, r = barW * 0.35f;
+            rect.set(left + s * 0.14f, cy - halfH, left + s * 0.14f + barW, cy + halfH);
+            c.drawRoundRect(rect, r, r, fill);
+            rect.set(left + s * 0.58f, cy - halfH, left + s * 0.58f + barW, cy + halfH);
+            c.drawRoundRect(rect, r, r, fill);
+        }
     }
 }

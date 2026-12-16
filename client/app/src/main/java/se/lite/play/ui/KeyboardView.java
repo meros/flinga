@@ -80,6 +80,7 @@ public class KeyboardView extends View {
     }
 
     private final List<Key> keys = new ArrayList<>();
+    private final Surface surf = new Surface();
     private final TextPaint letter = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint caption = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -280,8 +281,9 @@ public class KeyboardView extends View {
             // Every key, its fill and its focus fill stay inside the view: half a gap of inset on each side.
             rect.set(k.col * colW + gap / 2f, k.row * keyH + gap / 2f,
                     (k.col + k.span) * colW - gap / 2f, (k.row + 1) * keyH - gap / 2f);
-            fill.setColor(f ? Theme.FOCUS : k.type == CHAR ? Theme.SURFACE : Theme.SURFACE_RAISED);
-            c.drawRoundRect(rect, radius, radius, fill);
+            float st1 = Math.max(1f, Theme.dp(getContext(), 1));
+            if (f) surf.drawFocus(c, rect, radius, st1);
+            else surf.drawCard(c, rect, radius, k.type != CHAR, st1);
             int fg = f ? Theme.ON_FOCUS : Theme.TEXT;
             float cx = rect.centerX(), cy = rect.centerY();
             switch (k.type) {

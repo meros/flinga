@@ -31,6 +31,7 @@ import java.util.Map;
 public final class PillsView extends View {
     public static final int ICON_NONE = 0, ICON_PLAY = 1, ICON_STAR = 2, ICON_STAR_FILLED = 3;
 
+    private final Surface surf = new Surface();
     private final TextPaint textP = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -158,21 +159,15 @@ public final class PillsView extends View {
             boolean ch = !f && i == chosen;
             boolean dim = dims != null && i < dims.length && dims[i];
             if (f) {
-                fill.setColor(Theme.FOCUS);
-                c.drawRoundRect(rect, radius, radius, fill);
+                surf.drawFocus(c, rect, radius, hairline);
                 record("focus", rect);
             } else if (ch) {
-                fill.setColor(Theme.SURFACE_RAISED);
-                c.drawRoundRect(rect, radius, radius, fill);
-                stroke.setColor(Theme.TEXT_2);
-                rect.inset(hairline / 2f, hairline / 2f);
-                c.drawRoundRect(rect, radius, radius, stroke);
-                rect.inset(-hairline / 2f, -hairline / 2f);
+                surf.drawGlass(c, rect, radius, true, hairline);
+                float barH = Theme.dp(getContext(), 2.5f);
+                fill.setColor(Theme.ACCENT_ON_DARK);
+                c.drawRoundRect(x + padX, rect.bottom - barH, x + w - padX, rect.bottom, barH / 2f, barH / 2f, fill);
             } else {
-                stroke.setColor(Theme.HAIRLINE);
-                rect.inset(hairline / 2f, hairline / 2f);
-                c.drawRoundRect(rect, radius, radius, stroke);
-                rect.inset(-hairline / 2f, -hairline / 2f);
+                surf.drawGlass(c, rect, radius, false, hairline);
             }
             record("pill" + i, rect);
             int color = f ? (dim ? Theme.ON_FOCUS_2 : Theme.ON_FOCUS) : dim ? Theme.TEXT_3 : Theme.TEXT;
